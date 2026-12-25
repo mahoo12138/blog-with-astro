@@ -45,6 +45,7 @@ const SITEMAP_EXCLUDE = [
 	/\/search\/?$/,
 	/\/mdx-components\/?$/,
 	/\/love\/?$/,
+	/\/christmas\/?$/,
 	/\/privacy\/?$/,
 	/\/terms\/?$/,
 	/^\/posts\/?$/,

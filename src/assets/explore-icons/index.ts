@@ -10,6 +10,7 @@ import projectsIcon from './projects.svg?url';
 import toolsIcon from './tools.svg?url';
 import labIcon from './lab.svg?url';
 import learnIcon from './learn.svg?url';
+import christmasIcon from './christmas.svg?url';
 // PNG 是位图且源文件很大（love.png 499KB / memos.png 311KB），
 // 必须走 Astro 图片管线输出小尺寸 webp，否则每张卡片都要拉原图。
 import loveIcon from './love.png';
@@ -31,6 +32,7 @@ export const exploreIconImages = {
 	tools: toolsIcon,
 	lab: labIcon,
 	learn: learnIcon,
+	christmas: christmasIcon,
 	love: loveIcon,
 	memos: memosIcon,
 } as const satisfies Record<string, string | ImageMetadata>;

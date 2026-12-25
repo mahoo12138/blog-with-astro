@@ -64,6 +64,15 @@ export const explorePageConfig: ExplorePageConfig = {
 			routeKind: 'file',
 		},
 		{
+			title: '圣诞记忆树',
+			group: 'life',
+			description: '用回忆点亮的一棵 3D 圣诞树',
+			href: '/christmas/',
+			icon: 'christmas',
+			layout: 'blank',
+			routeKind: 'file',
+		},
+		{
 			title: '我的好物',
 			group: 'objects',
 			description: '我购置的一些觉得好用的东西',

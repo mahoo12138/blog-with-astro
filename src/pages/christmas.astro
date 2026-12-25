@@ -1,0 +1,43 @@
+---
+import { getExploreInternalItemByHref } from "../config/explore";
+import ExploreShell from "../layouts/ExploreShell.astro";
+import ChristmasApp from "../components/christmas/ChristmasApp";
+
+import memory01 from "../assets/christmas/memory-01.webp";
+import memory02 from "../assets/christmas/memory-02.webp";
+import memory03 from "../assets/christmas/memory-03.webp";
+import memory04 from "../assets/christmas/memory-04.webp";
+import memory05 from "../assets/christmas/memory-05.webp";
+import memory06 from "../assets/christmas/memory-06.webp";
+import memory07 from "../assets/christmas/memory-07.webp";
+import memory08 from "../assets/christmas/memory-08.webp";
+import memory09 from "../assets/christmas/memory-09.webp";
+import memory10 from "../assets/christmas/memory-10.webp";
+
+const item = getExploreInternalItemByHref("/christmas/");
+
+if (!item) {
+  throw new Error("Explore item for /christmas/ was not found.");
+}
+
+const memoryImages: Record<string, string> = {
+  "memory-01": memory01.src,
+  "memory-02": memory02.src,
+  "memory-03": memory03.src,
+  "memory-04": memory04.src,
+  "memory-05": memory05.src,
+  "memory-06": memory06.src,
+  "memory-07": memory07.src,
+  "memory-08": memory08.src,
+  "memory-09": memory09.src,
+  "memory-10": memory10.src,
+};
+
+const CHRISTMAS_FONTS = [
+  "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap",
+];
+---
+
+<ExploreShell item={item} noindex extraFonts={CHRISTMAS_FONTS}>
+  <ChristmasApp memoryImages={memoryImages} client:load />
+</ExploreShell>

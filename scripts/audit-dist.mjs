@@ -56,7 +56,9 @@ const dist = path.resolve(root, args.dist ?? 'dist');
  *
  * - TOTAL_BUDGET_MB：实测基线约 18.4MB（2026-09）→ 20.9MB（2026-10，学苑模块上线后，
  *   课程/组件展示页是代码块密集页，加上专栏内容继续增长）→ 23.0MB（2026-11，
- *   新增「前端转 Java 微服务实战笔记」15 篇 Java/XML 代码密集章节，约 +1.5MB）。
+ *   新增「前端转 Java 微服务实战笔记」15 篇 Java/XML 代码密集章节，约 +1.5MB）→
+ *   27.0MB（2026-12，新增 /christmas/ 3D 圣诞记忆树：Three.js WebGPU chunk 约 1.4MB
+ *   仅在该页按需加载，10 张 WebP 回忆照片合计约 0.83MB，实测 26.22MB）。
  *   护栏按新基线 + 余量设置，继续以「不许无故恶化」为准：内容增长要能解释，
  *   没有新增内容却变大仍然应当报错。
  * - IMAGE_BUDGET_KB：单张图片硬上限，这才是真正能靠工程手段守住的线
@@ -64,7 +66,7 @@ const dist = path.resolve(root, args.dist ?? 'dist');
  * 注意：页面数会随内容变化（分类/标签增删、文章草稿化都会改变页数），
  * 所以这里只按体积设护栏，**不要**把具体页数写死成断言。
  */
-const BUDGET_MB = Number(args['budget-mb'] ?? 24);
+const BUDGET_MB = Number(args['budget-mb'] ?? 27);
 const IMAGE_KB = Number(args['image-kb'] ?? 200);
 
 if (!existsSync(dist)) {
@@ -190,21 +192,25 @@ if (brokenLinks.size) {
 }
 
 /* ---------- 3. 隐私 / 收录断言 ---------- */
-const loveHtml = path.join(dist, 'love', 'index.html');
-if (existsSync(loveHtml)) {
-	const love = await readFile(loveHtml, 'utf8');
-	if (!/name="robots"\s+content="noindex/.test(love)) {
-		failures.push('/love/ 缺少 robots noindex');
+const privatePages = [
+	{ route: '/love/', file: path.join(dist, 'love', 'index.html') },
+	{ route: '/christmas/', file: path.join(dist, 'christmas', 'index.html') },
+];
+for (const { route, file } of privatePages) {
+	if (!existsSync(file)) continue;
+	const html = await readFile(file, 'utf8');
+	if (!/name="robots"\s+content="noindex/.test(html)) {
+		failures.push(`${route} 缺少 robots noindex`);
 	}
-	if (!/data-pagefind-ignore/.test(love)) {
-		failures.push('/love/ 缺少 data-pagefind-ignore（私人内容会被站内搜索检索）');
+	if (!/data-pagefind-ignore/.test(html)) {
+		failures.push(`${route} 缺少 data-pagefind-ignore（私人内容会被站内搜索检索）`);
 	}
 }
 
 const sitemapFiles = files.filter((f) => /sitemap-\d+\.xml$/.test(f));
 if (sitemapFiles.length) {
 	const all = (await Promise.all(sitemapFiles.map((f) => readFile(f, 'utf8')))).join('');
-	for (const path_ of ['/love/', '/search/', '/mdx-components/', '/privacy/', '/terms/']) {
+	for (const path_ of ['/love/', '/christmas/', '/search/', '/mdx-components/', '/privacy/', '/terms/']) {
 		if (all.includes(`<loc>https://mahoo12138.cn${path_}</loc>`)) {
 			failures.push(`sitemap 仍包含功能页: ${path_}`);
 		}
