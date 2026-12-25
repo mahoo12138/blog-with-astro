@@ -95,6 +95,11 @@ export default function ChristmasApp({ memoryImages }: ChristmasAppProps) {
 
   const handleStarbeamsConverge = useCallback(() => {
     setCeremonyStarted(true);
+    musicBox.start().then((started) => {
+      if (started) {
+        setMusicPlaying(true);
+      }
+    });
   }, []);
 
   const handleGateUnlocked = useCallback(() => {

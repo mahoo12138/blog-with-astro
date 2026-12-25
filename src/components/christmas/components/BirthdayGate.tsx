@@ -68,6 +68,7 @@ function CelestialDial({
 
   const stepMonth = (delta: number) => {
     if (disabled) return;
+    musicBox.playDialTick();
     const nextMonth = wrapMonth(value.month + delta);
     const nextDay = clampDay(nextMonth, value.day);
     onChange({ month: nextMonth, day: nextDay });
@@ -75,6 +76,7 @@ function CelestialDial({
 
   const stepDay = (delta: number) => {
     if (disabled) return;
+    musicBox.playDialTick();
     const nextDay = wrapDay(value.month, value.day + delta);
     onChange({ month: value.month, day: nextDay });
   };
@@ -718,12 +720,15 @@ export function BirthdayGate({
     e.preventDefault();
     if (phase !== 'locked') return;
 
+    // Prime Web Audio synchronously inside the click/submit gesture before any await
+    musicBox.prime();
+
     setPhase('checking');
     setErrorMessage(null);
 
     const matched = await verifyBirthdayPair(starOne, starTwo);
     if (matched) {
-      musicBox.playChime(false);
+      musicBox.playUnlockFanfare();
       setPhase('launching');
       launchTwinStarbeams();
       return;
