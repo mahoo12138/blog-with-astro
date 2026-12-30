@@ -2109,7 +2109,7 @@ packages:
     resolution: {integrity: sha512-zpe98Q6kvavpCr1NPVSCMebCKfD7CA2NqZ+rykeNhONIJBpc1tFKt9hucLGwha3jNTNI8lHpctWJWoimVF4PfA==}
 
   millus@https://git.mahoo12138.cn/api/packages/mahoo/npm/millus/-/0.2.0/millus-0.2.0.tgz:
-    resolution: {tarball: https://git.mahoo12138.cn/api/packages/mahoo/npm/millus/-/0.2.0/millus-0.2.0.tgz}
+    resolution: {integrity: sha512-r4MapHrV4oK5Xy97db4j+CMrwCOU/EfaSB+SuvmuiXi+2P9rRDQsUZy0pgHATqpQBY59tD3FzO16FUxXW+5Rvw==, tarball: https://git.mahoo12138.cn/api/packages/mahoo/npm/millus/-/0.2.0/millus-0.2.0.tgz}
     version: 0.2.0
 
   mlly@1.8.2:
