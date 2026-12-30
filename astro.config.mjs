@@ -15,6 +15,10 @@ import { loadEnv } from 'vite';
 import { rehypeCodeBlock } from './src/plugins/rehype-code-block.mjs';
 import { remarkMathGate } from './src/plugins/remark-math-gate.mjs';
 import { rehypeImageDefaults, remarkMedia } from './src/plugins/media.mjs';
+// millus：自研的技术插画框架。构建期把 ```illustration 代码块编译成
+// <ai-illustration> + 内联静态 SVG（prerenderSvg），SVG 里的颜色是 CSS 变量链，
+// 内联后能继承宿主的明暗主题；浏览器端由 millus.bundle.js 接管交互与重排。
+import { remarkAiIllustration } from 'millus/remark';
 
 // 数学公式只在 frontmatter 标了 mathjax: true 的文章里渲染。
 //
@@ -117,7 +121,24 @@ export default defineConfig({
 		// remarkMedia 负责图片的三层来源（外链 / store: / local:），必须排在
 		// remarkContentLinks 之后：后者处理「相对当前文件」的路径，前者只管带前缀的引用，
 		// 两者跑在不同的判断分支上，互不干扰。规则定义见 src/config/media.mjs。
-		remarkPlugins: [remarkMath, remarkMathGate, remarkContentLinks, remarkMedia],
+		remarkPlugins: [
+			remarkMath,
+			remarkMathGate,
+			remarkContentLinks,
+			remarkMedia,
+			// 只处理 ```millus / ```illustration 代码块，其他文章不受影响。
+			// mode: 'auto' —— .mdx 输出 JSX 元素，.md 输出 raw HTML（后者需要 rehype-raw，
+			// 本博客没装，所以插画只在 .mdx 里可用）。
+			[
+				remarkAiIllustration,
+				{
+					defaultPreset: 'clean',
+					responsive: 'reflow',
+					prerenderSvg: true,
+					mode: 'auto',
+				},
+			],
+		],
 		// rehypeCodeBlock 给代码块套外壳（语言标签 + 复制按钮 + 超高折叠栏）。
 		// 它无条件执行，且依赖 Shiki 已跑完 —— Astro 的管线里 rehypeShiki
 		// 本就在用户 rehypePlugins 之前，所以拿到的是带 data-language 的高亮结果。

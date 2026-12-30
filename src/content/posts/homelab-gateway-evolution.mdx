@@ -1,0 +1,274 @@
+---
+title: HomeLab 的网关历程：从一次安全排查开始
+description: 刷到内网穿透被勒索的帖子后顺手给家里 Mac mini 做了次安全排查，翻出遗留的 /piston 容器和 48613 条全记录成网桥地址的访问日志。为了找回公网真实 IP，把 frpc 迁上 OpenWrt、折腾 PROXY protocol v2，最后把 Zoraxy 换成了 23 MiB 的 Traefik，后面还自己写了个管理面板 Limes。
+date: 2026-12-09 23:30:00
+updated: 2026-12-30 13:25:00
+tags:
+  - Traefik
+  - Limes
+  - Zoraxy
+  - Nginx Proxy Manager
+  - PROXY protocol
+  - frp
+  - OrbStack
+  - 自托管
+categories:
+  - 技术思考
+---
+
+这事最开始也不是冲着换网关去的。
+
+前几天刷某音，看到有人因为用内网穿透暴露端口被黑，数据全被加密勒索。想到家里 Mac mini 的 Docker 上也有二十来个自托管容器，域名全靠 frp 暴露在公网上，虽然都在 Docker 里隔离着，但万一有人天天扫端口、摸某个旧应用的漏洞拿下宿主机呢？抱着摸个底的心态，从中午就开始用 AI 给我这套 Homelab 做了次完整的安全排查。
+
+结果没查出一堆高深漏洞，发现了好几个遗漏的历史问题——顺着问题往下扯，折腾到半夜，直接把网关整个换掉了。
+
+## 背景：从 NPM 到 Zoraxy
+
+要解释排查出来的第一个坑，得先提一下这套东西的历史包袱。
+
+最早在香橙派上玩自托管那会儿，反代用的是 **Nginx Proxy Manager（NPM）**，SakuraFrp 用的免费版，手里只有两条隧道。为了把一堆服务从公网塞进来，出口基本全挤在 `api.mahoo12138.cn` 这一个域名下面，靠子路径硬分流——`/webdav`、`/immich`、`/rss`、`/piston` 全往里堆。用过子路径反代的人大概都懂，碰上前后端分离或者硬编码根路径的应用，调规则能调到怀疑人生，每一个服务都要写一堆。
+
+后来主机迁到了 Mac mini，SakuraFrp 也付费升级了套餐，隧道扩到 7 条（`web1`~`web7`，一共绑 21 个域名），服务陆陆续续拆成了独立子域名，`api.mahoo12138.cn` 那套子路径也就跟着慢慢荒废了。
+
+而且现在内存宝贵，我在做技术选型的时候，会刻意追求「去 Node / 去 Python 化」，连 Java 带个 JVM 也一样。NPM 底层虽说是 OpenResty，但管理端拖着个 Node.js，常驻内存超三位数，让 GPT 推荐了下，换成了纯 Go 实现的 **Zoraxy**。面板功能还算过得去，主要是单二进制跑着省心，一直安安稳稳用到那天中午。
+
+```millus
+title "网关与内网穿透的演进"
+canvas dots pad=32
+
+card stage1 "早期：香橙派 + NPM" icon=layers tone=neutral/soft:
+  body "Node.js + OpenResty\n2 条免费隧道，api.mahoo12138.cn 子路径"
+
+card stage2 "中期：Mac mini + Zoraxy" icon=server @rightOf(stage1, 56, center) tone=warning/soft:
+  body "Go 实现（去 Node），7 条付费隧道\n子路径逐步废弃，但日志丢真实 IP"
+
+card stage3 "切到：Mac mini + Traefik" icon=zap @rightOf(stage2, 56, center) tone=success/filled:
+  body "23 MiB 轻量化，PROXY 头可选\n公网拿真实 IP，内网照常直连"
+
+stage1@right -> stage2@left: "去 Node + 升级隧道" orthogonal tone=primary
+stage2@right -> stage3@left: "找回真实 IP" orthogonal tone=success
+```
+
+## 排查发现的两个问题
+
+DeepSeek 的安全排查跑出来，第一个 P0 问题，就是那个我以为早就作废的 `api.mahoo12138.cn`。
+
+当初那些老路径确实大多已经 521 死掉了，唯独漏了一个 `/piston`——以前搭的在线代码执行引擎，镜像停更了快两年，目前已经换成了浏览器的 wasm 去执行了。这还是全机器唯一一个开了 `privileged: true` 的容器。拿公网地址直接 POST 了一段 C 代码过去，它老老实实返回了 `200` 和 `uid=60004`。好家伙，一个公网匿名代码执行口就这么静静在眼皮子底下，当时应该只是测试一下，一直忘了删了。
+
+二话没说，直接 `docker compose down` 删掉了 `piston`，把 `api.mahoo12138.cn` 的反代规则清了个干净。免费版时代留下的最后一点子路径残骸，这下算是彻底入土了。
+
+清完 `piston`，接着自然想翻翻日志，确认一下这么长时间了，有没有人摸进来过。结果打开 Zoraxy 的访问日志，整个人愣住了：
+
+```
+[client: 192.168.166.1] GET / HTTP/2.0 200
+[client: 192.168.166.1] GET / HTTP/2.0 302
+[client: 192.168.166.1] GET / HTTP/2.0 200
+```
+
+一拉统计：总共 **48613 条**日志，`client` 字段清一色全是 `192.168.166.1`——OrbStack 的 Docker 网桥地址。再往前翻历史日志，从部署那天起就没记录过一个真实公网 IP。
+
+这也直接判了我原本打算的「在 Zoraxy 里开限流、封 IP、加 GeoIP 拦截」死刑。Zoraxy 本身确实支持一些基础防护（比如 `BlockCommonExploits`、Basic/Forward Auth、限流、IP 黑名单），但只要它看到的源地址永远是自家网桥，所有基于 IP 的限流、封禁和溯源全都是在对着空气挥拳。
+
+继续让 DeepSeek 顺着链路进行排查，很快发现了原因，在 frp 转发 TCP 隧道的机制上：
+
+```millus
+title "真实 IP 在隧道中丢失的位置"
+canvas dots pad=32
+
+card client "公网客户端" icon=globe body="真实 IP: 1.2.3.4" tone=neutral/soft
+card frps "frps" icon=layers body="SakuraFrp 服务器" @below(client, 40, center) tone=primary/soft
+callout note_here "真实 IP 只在这一层存在，往下就看不到了" -> frps side=right tone=success/soft
+
+card frpc "frpc" icon=zap body="本地客户端 / 路由器" @below(frps, 40, center) tone=warning/soft
+callout note_lost "IP 在这一层丢失，它只知道 frps 的地址" -> frpc side=right tone=danger/soft
+
+card gw "网关" icon=server body="看到的是网桥地址" @below(frpc, 40, center) tone=danger/soft
+
+client@bottom -> frps@top: "HTTPS" straight tone=neutral
+frps@bottom -> frpc@top: "长连接推送" straight tone=primary
+frpc@bottom -> gw@top: "新建 TCP 连接" straight tone=danger
+```
+
+HTTPS 隧道是四层透传，frpc 收到流量后是自己向本地 `443` **新建一条 TCP 连接**，而不是把远端 socket 原样交过来；流量又是 TLS 加密的，frpc 也没法往里面插 `X-Forwarded-For`，所以真实 IP 到了 frpc 这一跳就彻底没了。
+
+## 把 frpc 迁到 OpenWrt
+
+动反代之前，我在想要先把 `frpc` 从 Mac mini 挪走。之前一直装在 macOS 上用桌面启动器跑着，其实有点难受——宿主机基本一直开着 FlClash 的 TUN 模式，一些 ADE 都需要这么搞，连 ChatGPT 都需要了。然后 `frpc` 在 TUN 环境下压根没法正常启动，除非我去配一个规则，例如 git push 就配置了一个跳过 22 端口的，但是每次如果 frp 这头换地址就又要配置，麻烦得很；放 Docker 里呢，macOS 上的容器网络又不支持 `--network=host`（OrbStack 只能绕宿主网桥）。反倒是家里的 Cudy OpenWrt 路由器（`10.0.0.1`）本来就是 24 小时开着的网络入口，硬件跑个 `natfrp-service` 绰绰有余，挪上去正好顺手把 FlClash TUN 冲突的老毛病一并解决了。
+
+瞅了一眼路由器配置，可用内存 300 多 MB，稳得很，装上 `luci-app-natfrp` 的 ipk，填好 token，把面板上 7 条 HTTPS 隧道的目标全改指向 `10.0.0.10:443`：
+
+```
+web1  https  api / auth / yun         → 10.0.0.10:443
+web2  https  doc / music / rss        → 10.0.0.10:443
+web3  https  havit / map / todo       → 10.0.0.10:443
+...
+web7  https  git / immich / stat      → 10.0.0.10:443
+```
+
+路由器跑通后，复核了下，1 个守护进程加 7 个 `frpc`，内存总共只占了 30 MB 左右。域名和 WebSocket 都正常恢复了，不过真实 IP 丢失的问题还在原地，继续折腾。
+
+## PROXY protocol v2 与 Zoraxy 的限制
+
+想让四层加密隧道透传源 IP，常规方案就是 **PROXY protocol**——在 TCP 建连后、TLS 握手前，由发送端往字节流最前面插一段头，写上原始的客户端 IP 和端口。
+
+```millus
+title "PROXY protocol 在字节流前插入一段头"
+canvas dots pad=32
+
+code plain "普通连接" lang=text tone=neutral/outlined:
+  ~~~
+  [ TLS ClientHello .......................... ]
+  ~~~
+
+code proxy "带 PROXY protocol 的连接" lang=text @below(plain, 44, start) tone=accent/soft:
+  ~~~
+  [ PROXY TCP4 1.2.3.4 5.6.7.8 1234 443 ] [ TLS ClientHello ...... ]
+  ~~~
+
+callout note "网关先读这一段，就知道真实来源；读错的话整条连接会挂掉" -> proxy side=bottom tone=accent/soft
+```
+
+先做了个小测试，确认 OrbStack 的端口转发是纯字节流透传，不会把这几十字节的头吃掉。接着我在 SakuraFrp 面板里把 7 条隧道都加上了自定义配置：
+
+```ini
+proxy_protocol_version = v2
+```
+
+发送端一行搞定，问题全在接收端——网关必须认得这个头，否则就会把二进制头当成损坏的 TLS ClientHello，握手时直接挂。
+
+当时看 Zoraxy 的 GitHub README 里明明白白挂着一个启动参数：
+
+```
+-experimental_proxy_protocol
+    Enable PROXY protocol v1/v2 support for TLS listener (experimental)
+```
+
+心想这不正好对上号了吗。给 Zoraxy 加上参数、重启 frpc 准备测试，结果翻车来得飞快——Zoraxy 直接退出码 `2` 进入重启死循环。
+
+继续让 agent 核查，原来跑的 v3.3.4 里压根没有这个 flag，README 里写的是主分支还没发版的东西。用 `strings` 扫了一下二进制文件：
+
+```bash
+strings zoraxy | grep -i "proxy protocol"
+# PROXY protocol v1/v2 enabled for TLS listener
+# PROXY protocol support enabled (experimental)
+```
+
+文案居然真的在二进制里？agent 甚至专门拉了当时更新的 v3.3.5 试了一遍，`-help` 里还是没有。顺着符号继续往下挖，总算看到了源码路径：
+
+```
+imuslab.com/zoraxy/mod/forwardproxy/cproxy/proxy_protocol_initializer.go
+```
+
+破案了，它在 `forwardproxy` 模块底下。Zoraxy 也能当正向代理用，那段实现是写给正向代理的，而用来接公网流量的反向代理 TLS listener，压根没接 PROXY protocol。这条路彻底堵死了，这下想不放弃真实 IP，只能是换掉网关吧。
+
+## 换成 Traefik
+
+对比了一圈常见方案：
+
++ nginx 和 HAProxy 开了 PROXY protocol 都是强制模式——只要客户端连接不带头就直接断开。可我路由器上配了内网 split-horizon hosts，家里直连 `10.0.0.10` 不走 frp 也不带头，out。
++ Caddy 原生不带，得靠 `xcaddy` 自己编译插件，也不够省事。
+
+翻到 **Traefik** 文档时，有一句话直接戳中了痛点：
+
+> If PROXY protocol header parsing is enabled for the entry point, **this entry point can accept connections with or without PROXY protocol headers.**
+
+**with or without**——带头和不带头的连接，它能在同一个端口上同时接。
+
+配合 `trustedIPs` 配置，逻辑非常干净：
+
+| 连接来源 | 带不带 PROXY 头 | Traefik 的处理 |
+|---|---|---|
+| 在 `trustedIPs` 里（frpc 转发） | 带 | 解析并使用头里的**真实 IP** |
+| 在 `trustedIPs` 里（内网浏览器） | 不带 | 照常接收，使用 TCP 对端地址 |
+| 不在 `trustedIPs` 里（外部伪造） | 带 | 照常接收，但**忽略头内容** |
+
+既不怕别人伪造头欺骗日志，也不用为了兼容内网直连把 443 劈成两个端口，更不用为了公网真实 IP 去牺牲家里传大文件的局域网速度。
+
+```millus
+title "同一个 443 端口，公网 frpc 与内网直连各走各的"
+canvas dots pad=32
+
+card frpc "frpc" icon=zap body="带 PROXY 头" tone=accent/soft
+card browser "内网浏览器" icon=globe body="不带头" @below(frpc, 40, center) tone=neutral/soft
+card traefik "Traefik :443" icon=server badge="网关" body="按 trustedIPs 判断" @rightOf(frpc, 76, center) tone=primary/filled
+card r1 "日志记录真实 IP" body="溯源与限流可用" @rightOf(traefik, 76, start) tone=success/soft
+card r2 "内网照常直连" body="不绕公网限速" @below(r1, 40, center) tone=success/soft
+
+frpc@right -> traefik@left:30%: "带头" orthogonal tone=accent
+browser@right -> traefik@left:70%: "不带头" orthogonal tone=neutral
+traefik@right:30% -> r1@left orthogonal tone=success
+traefik@right:70% -> r2@left orthogonal tone=success
+```
+
+而且 Traefik 同样是纯 Go 单二进制，没有 Web 面板和内置数据库那一套负担，轻量化，而且方便自己扩展上层建筑。决定下来，直接把 Zoraxy 废弃掉，全部迁过去。有这么好的东西，怎么不早点告诉我啊。
+
+## 迁移规则与 OrbStack 子网问题
+
+Zoraxy 的每条反代规则都规规矩矩存在 JSON 里，写个脚本扫一遍，20 条规则直接生成了 Traefik 的 `dynamic.yml`：
+
+```yaml
+http:
+  routers:
+    git:
+      rule: "Host(`git.mahoo12138.cn`)"
+      service: git
+      entryPoints: ["websecure"]
+      tls: {}
+  services:
+    git:
+      loadBalancer:
+        servers:
+          - url: "http://172.17.0.1:13300"
+```
+
+先在临时端口验证通畅，再停掉 Zoraxy，把 443 切给 Traefik。
+
+刚切完一看日志——咦，真实 IP 怎么还是没出来？
+
+排查下来才发现是 OrbStack 的网络细节：我照着之前 Zoraxy 的日志，把 `trustedIPs` 写成了 `192.168.166.0/24`；但 OrbStack 给每个 compose 项目分配的网桥子网是不一样的，Traefik 这边看到的网关源地址其实是 `192.168.164.1`，压根没落在 `166` 网段里，于是把 frpc 发来的 PROXY 头全当不可信扔掉了。
+
+把 `trustedIPs` 放宽到 `192.168.0.0/16`，再一刷新——`access.log` 里终于冒出了真实的公网访问 IP，同时内网直连走 `10.0.0.10` 也丝滑返回 `200`。
+
+```millus
+title "切到 Traefik 后的网络链路"
+canvas dots pad=32
+
+card client "公网客户端" icon=globe body="真实 IP 在此" tone=neutral/soft
+card frps "frps" icon=layers body="SakuraFrp 节点" @rightOf(client, 72, center) tone=primary/soft
+card frpc "frpc" icon=zap body="路由器 10.0.0.1" @rightOf(frps, 72, center) tone=primary/soft
+card traefik "Traefik :443" icon=server badge="网关" body="PROXY 头可选" @rightOf(frpc, 72, center) tone=accent/filled
+
+group svc "20 条反代规则" @rightOf(traefik, 72, center) layout=col gap=10 tone=success/dashed:
+  card s_git "git" body="13300" tone=success/soft
+  card s_immich "immich" body="12283" tone=success/soft
+  card s_data "data" body="18082" tone=success/soft
+  card s_more "…" body="其余 17 条" tone=neutral/ghost
+
+client@right -> frps@left: "HTTPS" orthogonal tone=neutral
+frps@right -> frpc@left: "长连接推送" orthogonal tone=primary
+frpc@right -> traefik@left: "PROXY v2 头" orthogonal tone=accent anim=flow
+traefik@right -> svc@left: "反代" orthogonal tone=success
+```
+
+## 迁移前后对比
+
+从中午做安全排查折腾到深夜，前后对比大概是这样：
+
+| 项 | 迁移前 | 迁移后 |
+|---|---|---|
+| 网关 | Zoraxy v3.3.4 | Traefik v3.8.1 |
+| 内存占用 | 约 116 MiB | **23 MiB**（降幅约 80%） |
+| 真实 IP | 48613 条日志全是网桥地址 | 日志正常记录公网真实 IP |
+| 内网直连 | 保留（但无法同时接 PROXY 头） | 同 443 端口直连，保留本地速度 |
+| 历史遗留 | 20 条面板规则 + 漏网的老子路径 `/piston` | 20 条纯 YAML，老子路径彻底下线 |
+
+## 后续：Limes
+
+换到 Traefik 没用上两天，手改 `dynamic.yml` 的麻烦就冒出来了——平时加个子域名或调条规则都得进文件改，虽然说都是让 agent 负责，但是人看着不够直观，无法验证是否正确，总之就是人没法去把把关。
+
+隔了两天，我干脆自己用 Go 写了个管理面板 **Limes**，和 Traefik 打在同一个镜像里。一开始想得挺简单：把路由存进 SQLite，改完自动生成配置，写盘后再调 Traefik 的接口和探针确认新规则是否生效，没生效就退回上一版。顺带也保留了手写配置文件的入口，有问题了也还能手动排查。
+
+真实 IP 进到控制台之后，我给访问日志加了统计和 GeoIP，结果很快看到一堆扫描器天天盯着各条域名扫 `/.env`、`*config.js` 这类路径。本来写设计文档时还专门把 WAF 划在「不做」列表里，看着满屏探测请求，心里慌得很，这些人从哪儿扫到我这些域名的？这下不得不做了，还是写了个 Traefik 本地插件塞了进去，把基础的攻击拦截、限流、JS 质询和一键封 IP 补上了。
+
+折腾到这儿，家里这套网关总算是从里到外都捏在自己手里了。平时偶尔点开面板瞄一眼拦截日志，看着那些乱扫的请求安静地吃 403，也是长舒一口大气了。
+

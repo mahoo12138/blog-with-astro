@@ -268,3 +268,10 @@ const blogPostingJsonLdSafe = JSON.stringify(blogPostingJsonLd).replace(/</g, '\
 		<ArtalkComments pageKey={commentKey} pageTitle={title} />
 	</article>
 </StellarShell>
+
+<!-- millus 运行时：注册 <ai-illustration>，把构建期生成的单色线稿兜底
+     重渲染成带语义色的完整插画，并在宿主主题切换时自动跟随。
+     必须放在 <StellarShell> 外层——放在 slot 里 Astro 不会当作组件脚本处理。 -->
+<script>
+	import 'millus/browser';
+</script>

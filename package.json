@@ -34,6 +34,7 @@
     "gsap": "^3.15.1",
     "katex": "^0.17.0",
     "lucide-react": "^1.96.0",
+    "millus": "https://git.mahoo12138.cn/api/packages/mahoo/npm/millus/-/0.2.0/millus-0.2.0.tgz",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "rehype-katex": "^7.0.1",
